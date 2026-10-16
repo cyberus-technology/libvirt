@@ -507,6 +507,23 @@ virCHMonitorBuildMemoryJson(virJSONValue *content, virDomainDef *vmdef)
     return 0;
 }
 
+static bool
+virCHDiskCacheToDirectFlag(virDomainDiskDef *diskdef) {
+    switch (diskdef->cachemode) {
+        /* Closest equivalent */
+        case VIR_DOMAIN_DISK_CACHE_DISABLE:
+        case VIR_DOMAIN_DISK_CACHE_DIRECTSYNC:
+            return true;
+        case VIR_DOMAIN_DISK_CACHE_DEFAULT:
+        case VIR_DOMAIN_DISK_CACHE_WRITETHRU:
+        case VIR_DOMAIN_DISK_CACHE_WRITEBACK:
+        case VIR_DOMAIN_DISK_CACHE_UNSAFE:
+        case VIR_DOMAIN_DISK_CACHE_LAST:
+        default:
+            return false;
+    }
+}
+
 int
 virCHMonitorBuildDiskJson(virJSONValue *disks, virDomainDiskDef *diskdef)
 {
@@ -550,10 +567,8 @@ virCHMonitorBuildDiskJson(virJSONValue *disks, virDomainDiskDef *diskdef)
             if (virJSONValueObjectAppendBoolean(disk, "readonly", true) < 0)
                 return -1;
         }
-        if (diskdef->cachemode == VIR_DOMAIN_DISK_CACHE_DISABLE) {
-            if (virJSONValueObjectAppendBoolean(disk, "direct", true) < 0)
-                return -1;
-        }
+        if (virJSONValueObjectAppendBoolean(disk, "direct", virCHDiskCacheToDirectFlag(diskdef)) < 0)
+            return -1;
         if (diskdef->queues > 1) {
             if (virJSONValueObjectAppendNumberInt(disk, "num_queues",
                                                   diskdef->queues) < 0)
