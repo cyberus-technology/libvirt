@@ -2147,7 +2147,8 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
 
     def test_disk_multi_queue(self):
         """
-        Test that multi-queue configuration for disks is supported.
+        Test that multi-queue and other virtio-blk driver options for disks
+        are supported.
         """
         source = "/tmp/disk.img"
 
@@ -2164,7 +2165,7 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
                 <disk type='file' device='disk'>
                     <source file='{source}'/>
                     <target dev='vdb' bus='virtio'/>
-                    <driver type='raw' queues='2'/>
+                    <driver type='raw' queues='2' queue_size='256'/>
                 </disk>
                 EOF
                 """).strip()
@@ -2180,6 +2181,18 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
                 ).strip(),
                 "2",
                 "vdb should expose all configured virtio-blk queues",
+            )
+
+            infoJson = json.loads(
+                controllerVM.succeed(
+                    "ch-remote --api-socket /run/libvirt/ch/testvm-socket info"
+                )
+            )
+            disk = next(
+                disk for disk in infoJson["config"]["disks"] if disk["path"] == source
+            )
+            self.assertEqual(
+                disk["queue_size"], 256, "vdb should use the configured queue size"
             )
         finally:
             controllerVM.succeed(f"rm -f {source}")
