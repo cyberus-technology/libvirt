@@ -2149,53 +2149,79 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
         """
         Test that multi-queue and other virtio-blk driver options for disks
         are supported.
+
+        Hotplugs one disk per cache mode and checks that Cloud Hypervisor
+        uses direct I/O exactly for the modes that
+        virCHDiskCacheToDirectFlag() maps to it.
         """
-        source = "/tmp/disk.img"
+        # Target device, cache mode (None: libvirt default), and whether
+        # Cloud Hypervisor should use direct I/O.
+        DISKS = [
+            ("vdb", "directsync", True),
+            ("vdc", "none", True),
+            ("vdd", None, False),
+        ]
+
+        controllerVM.succeed("virsh define /etc/domain-chv.xml")
+        controllerVM.succeed("virsh start testvm")
+        wait_for_ssh(controllerVM)
 
         try:
-            controllerVM.succeed(f"qemu-img create -f raw {source} 10M")
-
-            controllerVM.succeed("virsh define /etc/domain-chv.xml")
-            controllerVM.succeed("virsh start testvm")
-
-            wait_for_ssh(controllerVM)
-            controllerVM.succeed(
-                textwrap.dedent(f"""
-                cat >> multiqueue.xml << EOF
-                <disk type='file' device='disk'>
-                    <source file='{source}'/>
-                    <target dev='vdb' bus='virtio'/>
-                    <driver type='raw' queues='2' queue_size='256'/>
-                </disk>
-                EOF
-                """).strip()
-            )
-            hotplug(
-                controllerVM,
-                "virsh attach-device testvm multiqueue.xml --persistent",
-            )
-            self.assertEqual(
-                ssh(
+            for dev, cache, _ in DISKS:
+                cache_attr = f" cache='{cache}'" if cache else ""
+                controllerVM.succeed(f"qemu-img create -f raw /tmp/{dev}.img 10M")
+                controllerVM.succeed(
+                    textwrap.dedent(f"""
+                    cat > /tmp/{dev}.xml << EOF
+                    <disk type='file' device='disk'>
+                        <source file='/tmp/{dev}.img'/>
+                        <target dev='{dev}' bus='virtio'/>
+                        <driver type='raw' queues='2' queue_size='256'{cache_attr}/>
+                    </disk>
+                    EOF
+                    """).strip()
+                )
+                hotplug(
                     controllerVM,
-                    "find /sys/block/vdb/mq -mindepth 1 -maxdepth 1 -type d | wc -l",
-                ).strip(),
-                "2",
-                "vdb should expose all configured virtio-blk queues",
-            )
+                    f"virsh attach-device testvm /tmp/{dev}.xml --persistent",
+                )
 
             infoJson = json.loads(
                 controllerVM.succeed(
                     "ch-remote --api-socket /run/libvirt/ch/testvm-socket info"
                 )
             )
-            disk = next(
-                disk for disk in infoJson["config"]["disks"] if disk["path"] == source
-            )
-            self.assertEqual(
-                disk["queue_size"], 256, "vdb should use the configured queue size"
-            )
+            chDisks = {disk["path"]: disk for disk in infoJson["config"]["disks"]}
+
+            for dev, cache, direct in DISKS:
+                # The guest may name disks differently than the libvirt
+                # target. This is fine as all disks use the same queues.
+                self.assertEqual(
+                    ssh(
+                        controllerVM,
+                        f"find /sys/block/{dev}/mq -mindepth 1 -maxdepth 1 -type d | wc -l",
+                    ).strip(),
+                    "2",
+                    f"{dev} should expose all configured virtio-blk queues",
+                )
+
+                disk = chDisks[f"/tmp/{dev}.img"]
+                self.assertEqual(
+                    disk["queue_size"],
+                    256,
+                    f"{dev} should use the configured queue size",
+                )
+                self.assertEqual(
+                    disk["direct"],
+                    direct,
+                    f"{dev} with cache={cache or 'default'} should "
+                    f"{'' if direct else 'not '}use direct I/O",
+                )
         finally:
-            controllerVM.succeed(f"rm -f {source}")
+            controllerVM.succeed(
+                "rm -f "
+                + " ".join(f"/tmp/{dev}.img /tmp/{dev}.xml" for dev, _, _ in DISKS)
+            )
 
     def test_boot_index(self):
         """
