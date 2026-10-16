@@ -559,6 +559,19 @@ virCHMonitorBuildDiskJson(virJSONValue *disks, virDomainDiskDef *diskdef)
                                                   diskdef->queues) < 0)
                 return -1;
         }
+        if (diskdef->queue_size) {
+            /* Power of 2 check: (n & n - 1)) == 0 */
+            if ((diskdef->queue_size & (diskdef->queue_size - 1)) != 0) {
+                virReportError(
+                    VIR_ERR_INTERNAL_ERROR,
+                    ("queue_size (%d) is not a power of 2"),
+                    diskdef->queue_size
+                );
+            }
+            if (virJSONValueObjectAppendNumberUint(disk, "queue_size",
+                                                   diskdef->queue_size) < 0)
+                return -1;
+        }
 
         if (diskdef->info.type == VIR_DOMAIN_DEVICE_ADDRESS_TYPE_PCI) {
             if (virJSONValueObjectAppendNumberInt(disk, "pci_device_id", diskdef->info.addr.pci.slot) < 0) {
