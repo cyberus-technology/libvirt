@@ -4587,6 +4587,44 @@ error:
 }
 
 /**
+ * Adopts the state that CH reports for a received VM. CH keeps a VM paused
+ * if it was paused on the source. Like QEMU, report it as paused by the
+ * user.
+ *
+ * A VMM that cannot report its state is broken. Still keep the guest and
+ * assume the common case, that CH resumed the VM: the source VMM is gone
+ * already, so this is the only copy of the guest.
+ */
+static void
+chMigrationDstUpdateState(virDomainObj *vm,
+                          virObjectEvent **event)
+{
+    virCHDomainObjPrivate *priv = vm->privateData;
+    g_autoptr(virJSONValue) info = NULL;
+    const char *state = NULL;
+
+    if (!priv->monitor || virCHMonitorGetInfo(priv->monitor, &info) < 0) {
+        VIR_ERROR(_("VMM of domain '%1$s' did not report its state after the incoming migration, assuming it runs: %2$s"),
+                  vm->def->name, virGetLastErrorMessage());
+        virResetLastError();
+    } else {
+        state = virJSONValueObjectGetString(info, "state");
+    }
+
+    if (STREQ_NULLABLE(state, "Paused")) {
+        // No vm:resumed follows.
+        priv->runningReason = VIR_DOMAIN_RUNNING_UNKNOWN;
+        virDomainObjSetState(vm, VIR_DOMAIN_PAUSED, VIR_DOMAIN_PAUSED_USER);
+        *event = virDomainEventLifecycleNewFromObj(vm,
+                                                   VIR_DOMAIN_EVENT_SUSPENDED,
+                                                   VIR_DOMAIN_EVENT_SUSPENDED_PAUSED);
+    } else {
+        virDomainObjSetState(vm, VIR_DOMAIN_RUNNING,
+                             VIR_DOMAIN_RUNNING_MIGRATED);
+    }
+}
+
+/**
  * Records a successful incoming migration: the guest already runs on this
  * host. Returns the domain even if persisting it fails, as the source VMM
  * is gone and cannot resume the guest.
@@ -4595,7 +4633,8 @@ static virDomainPtr
 chMigrationDstFinishSuccess(virConnectPtr dconn,
                             virCHDriver *driver,
                             virDomainObj *vm,
-                            unsigned long flags)
+                            unsigned long flags,
+                            virObjectEvent **event)
 {
     virCHDomainObjPrivate *priv = vm->privateData;
     virDomainPtr dom = NULL;
@@ -4606,7 +4645,7 @@ chMigrationDstFinishSuccess(virConnectPtr dconn,
     if (!(dom = virGetDomain(dconn, vm->def->name, vm->def->uuid, vm->def->id)))
         DBG("virGetDomain failed.");
 
-    virDomainObjSetState(vm, VIR_DOMAIN_RUNNING, VIR_DOMAIN_RUNNING_MIGRATED);
+    chMigrationDstUpdateState(vm, event);
 
     if (priv->monitor && virCHProcessUpdateInfo(vm) < 0) {
         DBG("Could not update console info. Consider that non-fatal.");
@@ -4697,6 +4736,7 @@ chDomainMigrateFinish3(virConnectPtr dconn,
     virDomainObj *vm = NULL;
     virDomainPtr dom = NULL;
     virCHDomainObjPrivate *priv = NULL;
+    virObjectEvent *event = NULL;
 
     DBG("chDomainMigrateFinish3 %p %s %s %d %p %p %lu %d",
         dconn, dname, cookiein, cookieinlen, cookieout, cookieoutlen, flags, cancelled);
@@ -4730,13 +4770,14 @@ chDomainMigrateFinish3(virConnectPtr dconn,
 
     // If priv->args->success is false, our migrationDstReceiveThr indicated an error.
     if (priv->args->success)
-        dom = chMigrationDstFinishSuccess(dconn, driver, vm, flags);
+        dom = chMigrationDstFinishSuccess(dconn, driver, vm, flags, &event);
     else
         chMigrationDstFinishFailure(driver, vm);
 
     virCHDomainMigrationDstFreeArgs(priv);
     virDomainObjEndAsyncJob(vm);
     virDomainObjEndAPI(&vm);
+    virObjectEventStateQueue(driver->domainEventState, event);
     return dom;
 }
 
