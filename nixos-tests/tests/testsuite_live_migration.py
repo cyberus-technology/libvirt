@@ -325,6 +325,68 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
 
         wait_for_ssh(computeVM)
 
+    def test_live_migration_paused(self):
+        """
+        Test that a VM paused on the source stays paused on the destination
+        and only announces its new location once it is resumed there.
+        """
+
+        controllerVM.succeed("virsh define /etc/domain-chv.xml")
+        controllerVM.succeed("virsh start testvm")
+        wait_for_ssh(controllerVM)
+
+        controllerVM.succeed("virsh suspend testvm")
+        assert_domain_domstate(controllerVM, "paused")
+
+        with (
+            capture_libvirt_events(controllerVM) as source_events,
+            capture_libvirt_events(computeVM) as destination_events,
+        ):
+            start_net_capture(controllerVM)
+            start_net_capture(computeVM)
+
+            controllerVM.succeed(
+                "virsh migrate --domain testvm --desturi ch+tcp://computeVM/session --persistent --live --p2p"
+            )
+
+            for event in [
+                "event 'lifecycle' for domain 'testvm': Stopped Migrated",
+                "event 'job-completed' for domain 'testvm':",
+                "operation: 5",  # VIR_DOMAIN_JOB_OPERATION_MIGRATION_OUT
+            ]:
+                source_events.wait_for_event(event)
+
+            for event in [
+                "event 'lifecycle' for domain 'testvm': Started Migrated",
+                "event 'lifecycle' for domain 'testvm': Suspended Paused",
+            ]:
+                destination_events.wait_for_event(event)
+
+            assert_domain_domstate(computeVM, "paused")
+
+            # Absence cannot be polled for. Give wrong announcements time to
+            # show up.
+            time.sleep(1)
+            destination_events.assert_no_event(
+                "event 'lifecycle' for domain 'testvm': Resumed"
+            )
+            stop_net_capture_and_assert_migration_announcements(controllerVM, 0)
+            stop_net_capture_and_assert_migration_announcements(computeVM, 0)
+
+        with capture_libvirt_events(computeVM) as destination_events:
+            start_net_capture(computeVM)
+
+            computeVM.succeed("virsh resume testvm")
+
+            destination_events.wait_for_event(
+                "event 'lifecycle' for domain 'testvm': Resumed Unpaused"
+            )
+            assert_domain_domstate(computeVM, "running")
+            wait_for_ssh(computeVM)
+
+            # The default domain has a single NIC.
+            stop_net_capture_and_assert_migration_announcements(computeVM, 1)
+
     def test_live_migration_cancel_basic(self):
         """
         Test to cancel (abort) a migration.
@@ -1710,6 +1772,7 @@ def suite():
         LibvirtTests.test_live_migration_network_lost,
         LibvirtTests.test_live_migration_non_peer2peer_is_not_supported,
         LibvirtTests.test_live_migration_parallel_connections,
+        LibvirtTests.test_live_migration_paused,
         LibvirtTests.test_live_migration_preserves_omitted_disk_alias,
         LibvirtTests.test_live_migration_print_versions,
         LibvirtTests.test_live_migration_repairs_corrupted_disk_aliases,
