@@ -3565,6 +3565,32 @@ virCHMigrationCallback(int timer, void *opaque)
     }
 }
 
+/**
+ * Releases the incoming migration state that chDomainMigratePrepare3()
+ * allocated in priv->args. The receive thread must not use it anymore.
+ */
+static void
+chMigrationDstFreeArgs(virCHDomainObjPrivate *priv)
+{
+    chMigrationDstArgs *args = priv->args;
+
+    if (virPortAllocatorRelease(args->port) < 0) {
+        DBG("Could not release migration port");
+    } else {
+        DBG("Released migration port %d", args->port);
+    }
+
+    virMutexDestroy(&args->mutex);
+
+    if (virCondDestroy(&args->cond) < 0) {
+        DBG("Failed to destroy migration condition variable");
+    }
+
+    VIR_FREE(args->tcp_serial_url);
+    virJSONValueFree(args->cells);
+    VIR_FREE(priv->args);
+}
+
 static void
 chDomainMigrateFinish3LocalFailure(char* dname, virCHDriver *driver)
 {
@@ -3590,17 +3616,7 @@ chDomainMigrateFinish3LocalFailure(char* dname, virCHDriver *driver)
         VIR_WARN("Unable to terminate cloud-hypervisor");
     }
 
-    if (virPortAllocatorRelease(priv->args->port) < 0) {
-        DBG("Could not release migration port");
-    } else {
-        DBG("Released migration port %d after failed migration!", priv->args->port);
-    }
-
-    virMutexDestroy(&priv->args->mutex);
-
-    if (virCondDestroy(&priv->args->cond) < 0) {
-        DBG("Failed to destroy migration condition variable");
-    }
+    chMigrationDstFreeArgs(priv);
 
     virDomainObjRemoveTransientDef(vm);
 
@@ -3610,16 +3626,6 @@ chDomainMigrateFinish3LocalFailure(char* dname, virCHDriver *driver)
     if (virDomainDeleteConfig(cfg->configDir, cfg->autostartDir, vm) < 0) {
         VIR_WARN("Unable to delete configDir config");
     }
-
-    if (priv->args->tcp_serial_url) {
-        VIR_FREE(priv->args->tcp_serial_url);
-    }
-    if (priv->args->cells) {
-        virJSONValueFree(priv->args->cells);
-    }
-
-    VIR_FREE(priv->args);
-    priv->args = NULL;
 
     virCHDomainRemoveInactive(driver, vm);
 
@@ -4667,19 +4673,6 @@ chDomainMigrateFinish3(virConnectPtr dconn,
 
     VIR_FREE(priv->migrationDstReceiveThr);
 
-    if (virPortAllocatorRelease(priv->args->port) < 0) {
-        DBG("Could not release migration port");
-    } else {
-        DBG("Released migration port %d after finished migration!", priv->args->port);
-    }
-
-    virMutexDestroy(&priv->args->mutex);
-
-    if (virCondDestroy(&priv->args->cond) < 0) {
-        DBG("Failed to destroy migration condition variable");
-    }
-
-
     // If priv->args->success is false, our migrationDstReceiveThr indicated an error.
     if (priv->args->success == true && cancelled == 0) {
         virDomainObjSetState(vm, VIR_DOMAIN_RUNNING, VIR_DOMAIN_RUNNING_MIGRATED);
@@ -4693,7 +4686,7 @@ chDomainMigrateFinish3(virConnectPtr dconn,
 
             vm->persistent = 1;
             if (!(vmdef = virDomainObjGetPersistentDef(driver->xmlopt, vm, NULL)))
-                goto error;
+                goto cleanup;
             if (newPersistentDef)
                 persistentDefToRepair = vmdef;
         }
@@ -4718,36 +4711,30 @@ chDomainMigrateFinish3(virConnectPtr dconn,
         if (flags & VIR_MIGRATE_PERSIST_DEST) {
             DBG("Persisting domain at destination");
             if (virDomainDefSave(vmdef, driver->xmlopt, cfg->configDir) < 0)
-                goto error;
+                goto cleanup;
         }
     } else {
         // Kill the chv process. We have no idea what happened, so better be on the
         // safe side. Only stopping the process, i.e. sending SIGTERM might result
         // unsuccessful network cleanup if the chv process is not plating nice with us.
         if (virCHProcessKill(driver, vm, VIR_DOMAIN_SHUTOFF_DESTROYED) < 0) {
-            goto error;
+            goto cleanup;
         }
 
         virDomainObjRemoveTransientDef(vm);
 
         if (virDomainDeleteConfig(cfg->stateDir, cfg->autostartDir, vm) < 0) {
-            goto error;
+            goto cleanup;
         }
         if (virDomainDeleteConfig(cfg->configDir, cfg->autostartDir, vm) < 0) {
-            goto error;
+            goto cleanup;
         }
 
         virCHDomainRemoveInactive(driver, vm);
     }
-error:
-    if (priv->args->tcp_serial_url) {
-        VIR_FREE(priv->args->tcp_serial_url);
-    }
-    if (priv->args->cells) {
-        virJSONValueFree(priv->args->cells);
-    }
-    VIR_FREE(priv->args);
-    priv->args = NULL;
+
+ cleanup:
+    chMigrationDstFreeArgs(priv);
     virDomainObjEndAsyncJob(vm);
     virDomainObjEndAPI(&vm);
     return dom;
