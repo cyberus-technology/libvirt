@@ -3518,7 +3518,6 @@ chMigrationAnyPrepareDef(virCHDriver *driver,
                            const char *dname)
 {
     virDomainDef *def;
-    char *name = NULL;
 
     if (!dom_xml) {
         virReportError(VIR_ERR_INTERNAL_ERROR, "%s",
@@ -3532,7 +3531,7 @@ chMigrationAnyPrepareDef(virCHDriver *driver,
         goto cleanup;
 
     if (dname) {
-        VIR_FREE(name);
+        g_free(def->name);
         def->name = g_strdup(dname);
     }
 
