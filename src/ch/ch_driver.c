@@ -4429,7 +4429,8 @@ chDomainMigratePerform3Impl(virDomainObj *vm,
 
     if (dconnuri) {
         DBG("P2P: Call finish on remote context");
-        ddomain = dconn->driver->domainMigrateFinish3(dconn, vm->def->name, NULL, 0, NULL, NULL, NULL, uri, flags, 0);
+        ddomain = dconn->driver->domainMigrateFinish3(dconn, dname ? dname : vm->def->name,
+                                                      NULL, 0, NULL, NULL, NULL, uri, flags, 0);
 
         DBG("P2P: Call confirm on our context");
 
