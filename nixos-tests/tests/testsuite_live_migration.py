@@ -1638,6 +1638,48 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
         )
         wait_for_ssh(computeVM, ip="192.168.2.2")
 
+    def test_live_migration_with_destination_rename(self):
+        """
+        P2P migration must finish under the requested name and preserve the
+        guest's boot ID.
+        """
+        controllerVM.succeed("virsh define /etc/domain-chv.xml")
+        controllerVM.succeed("virsh start testvm")
+        wait_for_ssh(controllerVM)
+        boot_id = guest_boot_id(controllerVM)
+
+        OLD_NAME = "testvm"
+        NEW_NAME = "renamed-vm"
+
+        destination_domains = computeVM.succeed("virsh list --all --name").splitlines()
+        self.assertNotIn(OLD_NAME, destination_domains)
+        self.assertNotIn(NEW_NAME, destination_domains)
+
+        controllerVM.succeed(
+            "virsh -c ch:///session migrate --domain testvm "
+            "--desturi ch+tcp://computeVM/session --persistent --live --p2p "
+            f"--dname {NEW_NAME} </dev/null",
+            timeout=MAX_EXPECTED_WAIT_SEC,
+        )
+
+        assert_domain_domstate(computeVM, "running", vm_name=NEW_NAME)
+        self.assertIn(
+            NEW_NAME,
+            computeVM.succeed("virsh list --persistent --name").splitlines(),
+        )
+        self.assertEqual(
+            "Job type: 0",
+            computeVM.succeed(f"virsh domjobinfo --rawstats {NEW_NAME}").strip(),
+        )
+        self.assertNotIn(
+            OLD_NAME, computeVM.succeed("virsh list --all --name").splitlines()
+        )
+        assert_domain_domstate(controllerVM, "shut off")
+
+        wait_for_ssh(computeVM)
+        # The unchanged boot ID confirms the guest running through migration without rebooting.
+        self.assertEqual(boot_id, guest_boot_id(computeVM))
+
     def test_live_migration_print_versions(self):
         """
         The test prints the versions of cloud-hypervisor and libvirt.
@@ -1675,6 +1717,7 @@ def suite():
         LibvirtTests.test_live_migration_to_self_is_rejected,
         LibvirtTests.test_live_migration_virsh_non_blocking,
         LibvirtTests.test_live_migration_with_changed_disk_alias,
+        LibvirtTests.test_live_migration_with_destination_rename,
         LibvirtTests.test_live_migration_with_detach_and_attach_of_the_same_device_after_migration,
         LibvirtTests.test_live_migration_with_guest_reboot,
         LibvirtTests.test_live_migration_with_guest_shutdown,
