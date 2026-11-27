@@ -4647,6 +4647,16 @@ chDomainMigrateFinish3(virConnectPtr dconn,
         virDomainObjEndAPI(&vm);
         return NULL;
     }
+
+    /* The ch P2P source, chDomainMigratePerform3Impl(), only calls finish
+     * after a successful migration. */
+    if (cancelled != 0) {
+        virReportError(VIR_ERR_OPERATION_UNSUPPORTED, "%s",
+                       _("cancelling an incoming migration is not supported"));
+        virDomainObjEndAPI(&vm);
+        return NULL;
+    }
+
     if (!(dom = virGetDomain(dconn, vm->def->name, vm->def->uuid, vm->def->id))) {
         virDomainObjEndAPI(&vm);
         DBG("virGetDomain failed.");
@@ -4656,25 +4666,12 @@ chDomainMigrateFinish3(virConnectPtr dconn,
 
     priv = vm->privateData;
 
-    /* If cancelled == 1, the sender told us that there was an error on their side and
-     * we need to abort the migration. We cannot expect the monitor to still function
-     * properly at this point because chv currently handles rpc and migration within the
-     * same thread.
-     *
-     * We also need to take care about our migration thread, because it might be stuck
-     * in a recv() system call waiting for the migration to complete.
-     */
-    if (cancelled != 0) {
-        DBG("Migration was unsuccessful, killing CHV process");
-        virCHProcessKill(driver, vm, VIR_DOMAIN_SHUTOFF_DESTROYED);
-    }
-
     virThreadJoin(priv->migrationDstReceiveThr);
 
     VIR_FREE(priv->migrationDstReceiveThr);
 
     // If priv->args->success is false, our migrationDstReceiveThr indicated an error.
-    if (priv->args->success == true && cancelled == 0) {
+    if (priv->args->success) {
         virDomainObjSetState(vm, VIR_DOMAIN_RUNNING, VIR_DOMAIN_RUNNING_MIGRATED);
 
         if (priv->monitor && virCHProcessUpdateInfo(vm) < 0) {
