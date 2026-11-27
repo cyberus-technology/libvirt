@@ -4612,6 +4612,10 @@ error:
     return rc;
 }
 
+/**
+ * Runs on the destination in p2p mode when the VMM has received the migration
+ * (or should have). It updates the internal records of the VM state.
+ */
 static virDomainPtr
 chDomainMigrateFinish3(virConnectPtr dconn,
                        const char *dname,
@@ -4657,13 +4661,6 @@ chDomainMigrateFinish3(virConnectPtr dconn,
         return NULL;
     }
 
-    if (!(dom = virGetDomain(dconn, vm->def->name, vm->def->uuid, vm->def->id))) {
-        virDomainObjEndAPI(&vm);
-        DBG("virGetDomain failed.");
-        return NULL;
-
-    }
-
     priv = vm->privateData;
 
     virThreadJoin(priv->migrationDstReceiveThr);
@@ -4672,6 +4669,11 @@ chDomainMigrateFinish3(virConnectPtr dconn,
 
     // If priv->args->success is false, our migrationDstReceiveThr indicated an error.
     if (priv->args->success) {
+        /* The guest already runs here. Report success even if persisting
+         * fails below, as the source VMM is gone and cannot resume it. */
+        if (!(dom = virGetDomain(dconn, vm->def->name, vm->def->uuid, vm->def->id)))
+            DBG("virGetDomain failed.");
+
         virDomainObjSetState(vm, VIR_DOMAIN_RUNNING, VIR_DOMAIN_RUNNING_MIGRATED);
 
         if (priv->monitor && virCHProcessUpdateInfo(vm) < 0) {
@@ -4711,6 +4713,10 @@ chDomainMigrateFinish3(virConnectPtr dconn,
                 goto cleanup;
         }
     } else {
+        virReportError(VIR_ERR_OPERATION_FAILED,
+                       _("incoming migration of domain '%1$s' failed"),
+                       dname);
+
         // Kill the chv process. We have no idea what happened, so better be on the
         // safe side. Only stopping the process, i.e. sending SIGTERM might result
         // unsuccessful network cleanup if the chv process is not plating nice with us.
