@@ -34,6 +34,11 @@ Build and run the default set of test cases:
 nix run -L .#tests.x86_64-linux.default.driver
 ```
 
+We recommend setting `PYTHONUNBUFFERED=1` for all test invocations. Otherwise,
+Python buffers the output of the test script when it does not write to a
+terminal (e.g. in CI or when piped into a file), and that output then shows up
+late and out of order relative to the VM journal output.
+
 Every test attribute also exposes a passthru attribute offering the test
 without enabling any port forwarding. This version is meant for the usage in
 the CI, where port forwarding could fail because of occupied ports.
@@ -121,7 +126,7 @@ The quote generation test also needs the Intel Quote Generation Service
 (`qgsd`) on the host, listening on `/var/run/tdx-qgs/qgs.socket`. Cloud
 Hypervisor forwards the guest's GetQuote requests to it.
 
-### Obtaining debug logs
+### Obtaining Debug Logs
 
 To obtain debug logs from failing test cases automatically, set the
 `DBG_LOG_DIR` environment variable:

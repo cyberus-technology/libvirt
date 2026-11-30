@@ -214,6 +214,7 @@ let
       # precedence, we explicitly prepend the local path to `PYTHONPATH`.
       ''
         export PYTHONPATH=$PWD/test_helper/test_helper:$PYTHONPATH
+        export PYTHONUNBUFFERED=1
       '';
   };
 
