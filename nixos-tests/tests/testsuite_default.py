@@ -1156,16 +1156,14 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
 
         def capture_and_check(net_devices: int):
             """
-            On each invocation, we check that exactly one RARP and one GARP
-            packet are sent per virtio-net device in the VM.
-            :return:
+            On each invocation, check the number of distinct source MACs
+            seen in RARP and GARP packets.
             """
             print(f"Testing with {net_devices} devices")
             rounds = 3
             for _ in range(rounds):
                 start_net_capture(controllerVM)
                 controllerVM.succeed(send_announcement_cmd)
-                time.sleep(1)
                 stop_net_capture_and_assert_migration_announcements(
                     controllerVM, expected_announcements=net_devices
                 )
@@ -1177,6 +1175,7 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
             controllerVM,
             "virsh attach-device --persistent testvm /etc/new_interface.xml",
         )
+        wait_for_ssh(controllerVM, ip="192.168.2.2")
 
         capture_and_check(2)
 

@@ -20,6 +20,11 @@ from typing import Any, Callable, Iterator, List, Literal, Pattern, Self
 VIRTIO_NETWORK_DEVICE = "1af4:1041"
 VIRTIO_BLOCK_DEVICE = "1af4:1042"
 VIRTIO_ENTROPY_SOURCE = "1af4:1044"
+
+# https://www.iana.org/assignments/ieee-802-numbers
+ETHERTYPE_ARP = 0x0806
+ETHERTYPE_RARP = 0x8035
+
 COMMAND_TIMEOUT_EXIT_CODES = {124, 125}
 VIRTCHD_RESTART_TIMEOUT_SEC = 15
 CLOUD_HYPERVISOR_EXIT_RETRIES = 50
@@ -146,6 +151,7 @@ class LibvirtTestsBase(unittest.TestCase):
 
         if self.computeVM:
             setupTestComputeVM(self.computeVM, self)
+
         print(f"\n\n{testcase_start_marker(self._testMethodName)}\n\n")
         self.test_start_time = time.time()
 
@@ -214,6 +220,8 @@ class LibvirtTestsBase(unittest.TestCase):
             self.save_machine_log(machine, "/var/log/libvirt/ch/testvm.log", dst_path)
             self.save_machine_log(machine, "/var/log/libvirt/libvirtd.log", dst_path)
             self.save_machine_log(machine, "/tmp/vm_serial.log", dst_path)
+            self.save_machine_log(machine, f"{NET_CAPTURE_LOG_DIR}/l2.pcap", dst_path)
+            self.save_machine_log(machine, f"{NET_CAPTURE_LOG_DIR}/l2.log", dst_path)
             self.save_machine_journal(machine, test, dst_path)
 
 
@@ -425,6 +433,10 @@ def tearDownCommands(test: unittest.TestCase) -> List[str]:
         f"mv /tmp/vm_serial.log /var/log/{test._testMethodName}_vm-serial.log || true",
         # Various cleanup commands to be executed on all machines
         "rm -f /tmp/*.expect",
+        # Cleanup of network packet capture artifacts. A failed test can leave
+        # the capture running, which would block the next start_net_capture().
+        "systemctl stop tcpdump-mig-l2 || true",
+        f"rm -rf {NET_CAPTURE_LOG_DIR}",
     ]
 
 
@@ -1541,60 +1553,81 @@ def capture_libvirt_events(
         machine.execute("screen -S libvirt-events -X quit")
 
 
+NET_CAPTURE_LOG_DIR = "/tmp/test-net-capture"
+
+
 def start_net_capture(machine: QemuMachine):
     """
     Starts capturing ARP and RARP traffic on all interfaces of the machine and
-    stores the captured packets in /tmp/l2.pcap.
+    stores the captured packets in NET_CAPTURE_LOG_DIR/l2.pcap.
     """
+    machine.succeed(f"rm -rf {NET_CAPTURE_LOG_DIR} && mkdir {NET_CAPTURE_LOG_DIR}")
+    command = (
+        f"exec tcpdump --immediate-mode -U -i any -w {NET_CAPTURE_LOG_DIR}/l2.pcap "
+        f'"(arp or rarp)" 2> {NET_CAPTURE_LOG_DIR}/l2.log'
+    )
     machine.succeed(
-        "systemd-run --unit tcpdump-mig-l2 -- bash -lc 'tcpdump -i any -w /tmp/l2.pcap \"(arp or rarp)\" 2> /tmp/l2.log'"
+        f"systemd-run --unit tcpdump-mig-l2 -- bash -lc {shlex.quote(command)}"
     )
     with _note_on_failure("tcpdump listening"):
         machine.wait_until_succeeds(
-            "grep -q 'listening on any' /tmp/l2.log", timeout=MAX_EXPECTED_WAIT_SEC
+            f"grep -q 'listening on any' {NET_CAPTURE_LOG_DIR}/l2.log",
+            timeout=MAX_EXPECTED_WAIT_SEC,
         )
 
 
 def stop_net_capture_and_assert_migration_announcements(
     machine: QemuMachine, expected_announcements: int = 2
 ):
-    machine.succeed("systemctl stop tcpdump-mig-l2")
-
-    ethertype_rarp = "0x8035"
-    rarps = len(
-        set(
-            machine.succeed(
-                f'tshark -r /tmp/l2.pcap -Y "sll.etype == {ethertype_rarp}" -T fields -e sll.src.eth'
-            )
-            .strip()
-            .splitlines()
-        )
+    rarp_query = (
+        f'tshark -r {NET_CAPTURE_LOG_DIR}/l2.pcap -Y "sll.etype == {ETHERTYPE_RARP:#06x}" '
+        "-T fields -e sll.src.eth"
+    )
+    garp_query = (
+        f'tshark -r {NET_CAPTURE_LOG_DIR}/l2.pcap -Y "sll.etype == {ETHERTYPE_ARP:#06x} '
+        '&& arp.src.proto_ipv4 == arp.dst.proto_ipv4" '
+        "-T fields -e sll.src.eth"
     )
 
-    # GARP has ethertype ARP
-    ethertype_arp = "0x0806"
-    garps = len(
-        set(
-            machine.succeed(
-                f'tshark -r /tmp/l2.pcap -Y "sll.etype == {ethertype_arp} && arp.src.proto_ipv4 == arp.dst.proto_ipv4" -T fields -e sll.src.eth'
+    try:
+        if expected_announcements > 0:
+            # The guest sends GARP asynchronously after an announcement request.
+            command = (
+                f"rarps=$({rarp_query} | sort -u | grep -c .) && "
+                f"garps=$({garp_query} | sort -u | grep -c .) && "
+                f'test "$rarps" -ge {expected_announcements} && '
+                f'test "$garps" -ge {expected_announcements}'
             )
-            .strip()
-            .splitlines()
-        )
-    )
+            machine.wait_until_succeeds(
+                f"bash -o pipefail -c {shlex.quote(command)}",
+                timeout=MAX_EXPECTED_WAIT_SEC,
+            )
+    except AssertionError:
+        # Read the closed capture below for the final counts and diagnostics.
+        pass
+    finally:
+        machine.succeed("systemctl stop tcpdump-mig-l2")
 
-    lines = machine.succeed("tshark -r /tmp/l2.pcap").strip().splitlines()
-    lines = "\n".join(lines)
+    rarps = len(set(machine.succeed(rarp_query).split()))
+    garps = len(set(machine.succeed(garp_query).split()))
 
-    # We only check whether we got rarp packets for both NICs, by
-    # looking at the source MAC addresses.
     if not (rarps == garps == expected_announcements):
-        msg = f"Error: Unexpected amount of RARP ({rarps}/{expected_announcements}) or GARP ({garps}/{expected_announcements}) packets"
+        msg = (
+            f"{machine.name}: expected {expected_announcements} packets for "
+            f"each announcement type, but captured only {rarps} RARP and "
+            f"{garps} GARP packets"
+        )
         print(msg)
-        print(f"Packets:\n{lines}")
-
+        print(
+            f"Packets:\n{machine.succeed(f'tshark -r {NET_CAPTURE_LOG_DIR}/l2.pcap')}"
+        )
+        print(f"tcpdump:\n{machine.succeed(f'cat {NET_CAPTURE_LOG_DIR}/l2.log')}")
         print(machine.succeed("journalctl -u systemd-networkd -b"))
+        # Keep the capture for save_logs(). tearDown() removes it afterward.
         raise RuntimeError(msg)
+
+    # Remove stale files for next run.
+    machine.succeed(f"rm -r {NET_CAPTURE_LOG_DIR}")
 
 
 class AttachedDiskInfo:

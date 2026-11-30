@@ -137,6 +137,10 @@ DBG_LOG_DIR="./logs" nix run .#tests.x86_64-linux.default.driver
 
 After the run is over, you can find relevant Libvirt and Cloud Hypervisor logs
 in the `DBG_LOG_DIR`.
+On failure, the `l2.pcap` and tcpdump `l2.log` of a failed or interrupted
+network announcement capture are saved as well. Positive expectations wait up
+to 60 seconds before the capture is closed and the distinct source MAC counts
+are checked.
 
 ## Using a Custom Libvirt or Cloud Hypervisor
 
