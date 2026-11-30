@@ -75,6 +75,10 @@
           mkdir -p $out
 
           cp -r ${src}/* $out/
+          # The copy keeps the read-only modes of the Nix store. Some fetchers
+          # provide an unpopulated submodule as an empty directory, which must
+          # be writable to populate it below.
+          chmod -R u+w $out
 
           # If someone fetched this source with `submodules=1`, then we are
           # good to go. If not, we populate the submodule from our explicit
