@@ -13,8 +13,6 @@
     cloud-hypervisor-tdx.url = "github:olivereanderson/cloud-hypervisor?ref=port-intel-tdx-fixes";
     cloud-hypervisor-tdx.inputs.nixpkgs.follows = "nixpkgs";
     # Previous release of libvirt for migration testing with different versions.
-    # Using the shorthand notation of "github:user/repo..." may lead to build errors
-    # like "source-with-submodules> cp: cannot create regular file '[...]': Permission denied".
     libvirt-prev.url = "git+https://github.com/cyberus-technology/libvirt?ref=refs/tags/gardenlinux-release-26-11-04&submodules=1";
     libvirt-prev.flake = false;
 
