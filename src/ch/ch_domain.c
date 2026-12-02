@@ -87,12 +87,16 @@ virCHDomainObjPrivateAlloc(void *opaque)
 
 /**
  * Releases the incoming migration state that chDomainMigratePrepare3()
- * allocated in priv->args. The receive thread must not use it anymore.
+ * allocated in priv->args, if any. The receive thread must not use it
+ * anymore.
  */
 void
 virCHDomainMigrationDstFreeArgs(virCHDomainObjPrivate *priv)
 {
     chMigrationDstArgs *args = priv->args;
+
+    if (!args)
+        return;
 
     if (virPortAllocatorRelease(args->port) < 0) {
         DBG("Could not release migration port");
@@ -123,6 +127,9 @@ virCHDomainObjPrivateFree(void *data)
     virBitmapFree(priv->autoNodeset);
     virCgroupFree(priv->cgroup);
     virMutexDestroy(&priv->migrationStatsMutex);
+    /* An incoming migration whose finish phase never ran, e.g. because the
+     * daemon shuts down in between, still owns its args. */
+    virCHDomainMigrationDstFreeArgs(priv);
     g_free(priv->migrationDstReceiveThr);
     g_free(priv->pidfile);
     g_free(priv);
