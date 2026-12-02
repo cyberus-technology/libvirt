@@ -21,6 +21,7 @@ try:
         VALUE_CPU_FIELDS,
         VALUE_DOMMEMSTAT_FIELDS,
         VALUE_INTERFACE_FIELDS,
+        JUnitTestRunner,
         LibvirtTestsBase,
         PciBdf,
         assert_domain_domstate,
@@ -68,6 +69,7 @@ except Exception:
             VALUE_CPU_FIELDS,
             VALUE_DOMMEMSTAT_FIELDS,
             VALUE_INTERFACE_FIELDS,
+            JUnitTestRunner,
             LibvirtTestsBase,
             PciBdf,
             assert_domain_domstate,
@@ -2537,6 +2539,6 @@ def suite():
     return suite
 
 
-runner = unittest.TextTestRunner()
+runner = JUnitTestRunner()
 if not runner.run(suite()).wasSuccessful():
     raise Exception("Test Run unsuccessful")

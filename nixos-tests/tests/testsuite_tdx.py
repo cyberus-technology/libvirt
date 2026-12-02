@@ -11,8 +11,13 @@ from colorama import Fore, Style
 # This import supports both IDE usage from the source tree and execution
 # through the Nix test wrapper.
 try:
+    from ..test_helper.test_helper.junit import (  # type: ignore
+        JUnitTestResult,
+        JUnitTestRunner,
+    )
     from ..test_helper.local_machine import LocalMachine  # type: ignore
 except Exception:
+    from test_helper.junit import JUnitTestResult, JUnitTestRunner
     from test_helper.local_machine import LocalMachine
 
 
@@ -73,7 +78,7 @@ def assert_tdx_guest_generates_quote(machine: LocalMachine) -> None:
     print(output)
 
 
-class TdxTestResult(unittest.TextTestResult):
+class TdxTestResult(JUnitTestResult):  # type: ignore
     """Prints a colored result line after each test."""
 
     def __init__(self, *args, **kwargs) -> None:
@@ -171,6 +176,6 @@ def suite() -> unittest.TestSuite:
     return test_suite
 
 
-runner = unittest.TextTestRunner(resultclass=TdxTestResult)
+runner = JUnitTestRunner(resultclass=TdxTestResult)
 if not runner.run(suite()).wasSuccessful():
     sys.exit(1)

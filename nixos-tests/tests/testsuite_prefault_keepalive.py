@@ -3,6 +3,7 @@ import unittest
 # Keep both import forms for Nix execution and editor support.
 try:
     from ..test_helper.test_helper import (  # type: ignore
+        JUnitTestRunner,
         LibvirtTestsBase,
         assert_domain_domstate,
         initialComputeVMSetup,
@@ -11,6 +12,7 @@ try:
     )
 except Exception:
     from test_helper import (
+        JUnitTestRunner,
         LibvirtTestsBase,
         assert_domain_domstate,
         initialComputeVMSetup,
@@ -64,6 +66,6 @@ def suite():
     return suite
 
 
-runner = unittest.TextTestRunner()
+runner = JUnitTestRunner()
 if not runner.run(suite()).wasSuccessful():
     raise Exception("Test Run unsuccessful")

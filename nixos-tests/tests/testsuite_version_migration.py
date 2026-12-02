@@ -9,6 +9,7 @@ import unittest
 # additional IDE configuration.
 try:
     from ..test_helper.test_helper import (  # type: ignore
+        JUnitTestRunner,
         LibvirtTestsBase,
         check_disk_alias_recovery,
         check_live_migration_disk_alias,
@@ -21,6 +22,7 @@ try:
 except Exception:
     if not TYPE_CHECKING:
         from test_helper import (
+            JUnitTestRunner,
             LibvirtTestsBase,
             check_disk_alias_recovery,
             check_live_migration_disk_alias,
@@ -182,6 +184,6 @@ def suite():
     return suite
 
 
-runner = unittest.TextTestRunner()
+runner = JUnitTestRunner()
 if not runner.run(suite()).wasSuccessful():
     raise Exception("Test Run unsuccessful")

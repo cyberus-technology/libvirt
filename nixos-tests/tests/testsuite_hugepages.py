@@ -8,6 +8,7 @@ import unittest
 # additional IDE configuration.
 try:
     from ..test_helper.test_helper import (  # type: ignore
+        JUnitTestRunner,
         LibvirtTestsBase,
         allocate_hugepages,
         initialComputeVMSetup,
@@ -19,6 +20,7 @@ try:
 except Exception:
     if not TYPE_CHECKING:
         from test_helper import (
+            JUnitTestRunner,
             LibvirtTestsBase,
             allocate_hugepages,
             initialComputeVMSetup,
@@ -216,6 +218,6 @@ def suite():
     return suite
 
 
-runner = unittest.TextTestRunner()
+runner = JUnitTestRunner()
 if not runner.run(suite()).wasSuccessful():
     raise Exception("Test Run unsuccessful")

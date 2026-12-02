@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 try:
     from ..test_helper.test_helper import (  # type: ignore
         CommandGuard,
+        JUnitTestRunner,
         LibvirtTestsBase,
         check_disk_alias_recovery,
         check_live_migration_disk_alias,
@@ -47,6 +48,7 @@ except Exception:
     if not TYPE_CHECKING:
         from test_helper import (
             CommandGuard,
+            JUnitTestRunner,
             LibvirtTestsBase,
             check_disk_alias_recovery,
             check_live_migration_disk_alias,
@@ -1736,6 +1738,6 @@ def suite():
     return suite
 
 
-runner = unittest.TextTestRunner()
+runner = JUnitTestRunner()
 if not runner.run(suite()).wasSuccessful():
     raise Exception("Test Run unsuccessful")
