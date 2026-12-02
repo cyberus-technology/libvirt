@@ -1,3 +1,4 @@
+from .junit import JUnitTestResult, JUnitTestRunner
 from .local_machine import LocalMachine
 from .test_helper import (
     DOMMEMSTAT_FIELDS,
@@ -92,6 +93,8 @@ __all__ = [
     "VIRTIO_NETWORK_DEVICE",
     "AttachedDiskInfo",
     "CommandGuard",
+    "JUnitTestResult",
+    "JUnitTestRunner",
     "LibvirtTestsBase",
     "MigrationThrottleGuard",
     "PciBdf",
