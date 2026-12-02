@@ -197,6 +197,8 @@ build:nixos_tests:
     when: always
     paths:
       - logs/
+    reports:
+      junit: logs/junit.xml
   script:
     # Create a unique tmp directory where the nixos test driver places the VM
     # images. We must ensure to delete those directories, as they are currently
