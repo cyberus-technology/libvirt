@@ -4587,6 +4587,97 @@ error:
 }
 
 /**
+ * Records a successful incoming migration: the guest already runs on this
+ * host. Returns the domain even if persisting it fails, as the source VMM
+ * is gone and cannot resume the guest.
+ */
+static virDomainPtr
+chMigrationDstFinishSuccess(virConnectPtr dconn,
+                            virCHDriver *driver,
+                            virDomainObj *vm,
+                            unsigned long flags)
+{
+    virCHDomainObjPrivate *priv = vm->privateData;
+    virDomainPtr dom = NULL;
+    virDomainDef *vmdef = NULL;
+    virDomainDef *persistentDefToRepair = NULL;
+    g_autoptr(virCHDriverConfig) cfg = virCHDriverGetConfig(driver);
+
+    if (!(dom = virGetDomain(dconn, vm->def->name, vm->def->uuid, vm->def->id)))
+        DBG("virGetDomain failed.");
+
+    virDomainObjSetState(vm, VIR_DOMAIN_RUNNING, VIR_DOMAIN_RUNNING_MIGRATED);
+
+    if (priv->monitor && virCHProcessUpdateInfo(vm) < 0) {
+        DBG("Could not update console info. Consider that non-fatal.");
+    }
+
+    if (flags & VIR_MIGRATE_PERSIST_DEST) {
+        bool newPersistentDef = !vm->newDef;
+
+        vm->persistent = 1;
+        if (!(vmdef = virDomainObjGetPersistentDef(driver->xmlopt, vm, NULL)))
+            return dom;
+        if (newPersistentDef)
+            persistentDefToRepair = vmdef;
+    }
+
+    /* CH restores disk IDs from its migration stream, independently of
+     * the destination XML. Always reconcile before saving either
+     * definition: old sources omit disk cookies, and even new cookies
+     * can contain aliases from an already corrupted source.
+     * The guest has already moved: a repair failure must not roll back
+     * the migration or terminate the running destination VM. */
+    if (chDomainReconcileDiskAliases(vm, persistentDefToRepair) < 0) {
+        VIR_WARN("DISK ALIAS REPAIR FAILED after migration of domain '%s': %s. "
+                 "The VM remains running; disk operations require attention!",
+                 vm->def->name, virGetLastErrorMessage());
+        virResetLastError();
+    }
+
+    if (virDomainObjSave(vm, driver->xmlopt, cfg->stateDir) < 0) {
+        DBG("Failed to save status on vm %s", vm->def->name);
+    }
+
+    if (flags & VIR_MIGRATE_PERSIST_DEST) {
+        DBG("Persisting domain at destination");
+        /* virDomainDefSave() reports the error itself. */
+        ignore_value(virDomainDefSave(vmdef, driver->xmlopt, cfg->configDir));
+    }
+
+    return dom;
+}
+
+/**
+ * Cleans up after the receive thread reported a failed incoming migration.
+ */
+static void
+chMigrationDstFinishFailure(virCHDriver *driver,
+                            virDomainObj *vm)
+{
+    g_autoptr(virCHDriverConfig) cfg = virCHDriverGetConfig(driver);
+
+    virReportError(VIR_ERR_OPERATION_FAILED,
+                   _("incoming migration of domain '%1$s' failed"),
+                   vm->def->name);
+
+    // Kill the chv process. We have no idea what happened, so better be on the
+    // safe side. Only stopping the process, i.e. sending SIGTERM might result
+    // unsuccessful network cleanup if the chv process is not plating nice with us.
+    if (virCHProcessKill(driver, vm, VIR_DOMAIN_SHUTOFF_DESTROYED) < 0)
+        return;
+
+    virDomainObjRemoveTransientDef(vm);
+
+    if (virDomainDeleteConfig(cfg->stateDir, cfg->autostartDir, vm) < 0)
+        return;
+    if (virDomainDeleteConfig(cfg->configDir, cfg->autostartDir, vm) < 0)
+        return;
+
+    virCHDomainRemoveInactive(driver, vm);
+}
+
+/**
  * Runs on the destination in p2p mode when the VMM has received the migration
  * (or should have). It updates the internal records of the VM state.
  */
@@ -4605,10 +4696,7 @@ chDomainMigrateFinish3(virConnectPtr dconn,
     virCHDriver *driver = dconn->privateData;
     virDomainObj *vm = NULL;
     virDomainPtr dom = NULL;
-    virDomainDef *vmdef = NULL;
-    virDomainDef *persistentDefToRepair = NULL;
     virCHDomainObjPrivate *priv = NULL;
-    g_autoptr(virCHDriverConfig) cfg = virCHDriverGetConfig(driver);
 
     DBG("chDomainMigrateFinish3 %p %s %s %d %p %p %lu %d",
         dconn, dname, cookiein, cookieinlen, cookieout, cookieoutlen, flags, cancelled);
@@ -4638,79 +4726,14 @@ chDomainMigrateFinish3(virConnectPtr dconn,
     priv = vm->privateData;
 
     virThreadJoin(priv->migrationDstReceiveThr);
-
     VIR_FREE(priv->migrationDstReceiveThr);
 
     // If priv->args->success is false, our migrationDstReceiveThr indicated an error.
-    if (priv->args->success) {
-        /* The guest already runs here. Report success even if persisting
-         * fails below, as the source VMM is gone and cannot resume it. */
-        if (!(dom = virGetDomain(dconn, vm->def->name, vm->def->uuid, vm->def->id)))
-            DBG("virGetDomain failed.");
+    if (priv->args->success)
+        dom = chMigrationDstFinishSuccess(dconn, driver, vm, flags);
+    else
+        chMigrationDstFinishFailure(driver, vm);
 
-        virDomainObjSetState(vm, VIR_DOMAIN_RUNNING, VIR_DOMAIN_RUNNING_MIGRATED);
-
-        if (priv->monitor && virCHProcessUpdateInfo(vm) < 0) {
-            DBG("Could not update console info. Consider that non-fatal.");
-        }
-
-        if (flags & VIR_MIGRATE_PERSIST_DEST) {
-            bool newPersistentDef = !vm->newDef;
-
-            vm->persistent = 1;
-            if (!(vmdef = virDomainObjGetPersistentDef(driver->xmlopt, vm, NULL)))
-                goto cleanup;
-            if (newPersistentDef)
-                persistentDefToRepair = vmdef;
-        }
-
-        /* CH restores disk IDs from its migration stream, independently of
-         * the destination XML. Always reconcile before saving either
-         * definition: old sources omit disk cookies, and even new cookies
-         * can contain aliases from an already corrupted source.
-         * The guest has already moved: a repair failure must not roll back
-         * the migration or terminate the running destination VM. */
-        if (chDomainReconcileDiskAliases(vm, persistentDefToRepair) < 0) {
-            VIR_WARN("DISK ALIAS REPAIR FAILED after migration of domain '%s': %s. "
-                     "The VM remains running; disk operations require attention!",
-                     vm->def->name, virGetLastErrorMessage());
-            virResetLastError();
-        }
-
-        if (virDomainObjSave(vm, driver->xmlopt, cfg->stateDir) < 0) {
-            DBG("Failed to save status on vm %s", vm->def->name);
-        }
-
-        if (flags & VIR_MIGRATE_PERSIST_DEST) {
-            DBG("Persisting domain at destination");
-            if (virDomainDefSave(vmdef, driver->xmlopt, cfg->configDir) < 0)
-                goto cleanup;
-        }
-    } else {
-        virReportError(VIR_ERR_OPERATION_FAILED,
-                       _("incoming migration of domain '%1$s' failed"),
-                       dname);
-
-        // Kill the chv process. We have no idea what happened, so better be on the
-        // safe side. Only stopping the process, i.e. sending SIGTERM might result
-        // unsuccessful network cleanup if the chv process is not plating nice with us.
-        if (virCHProcessKill(driver, vm, VIR_DOMAIN_SHUTOFF_DESTROYED) < 0) {
-            goto cleanup;
-        }
-
-        virDomainObjRemoveTransientDef(vm);
-
-        if (virDomainDeleteConfig(cfg->stateDir, cfg->autostartDir, vm) < 0) {
-            goto cleanup;
-        }
-        if (virDomainDeleteConfig(cfg->configDir, cfg->autostartDir, vm) < 0) {
-            goto cleanup;
-        }
-
-        virCHDomainRemoveInactive(driver, vm);
-    }
-
- cleanup:
     virCHDomainMigrationDstFreeArgs(priv);
     virDomainObjEndAsyncJob(vm);
     virDomainObjEndAPI(&vm);
