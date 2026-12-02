@@ -88,6 +88,9 @@ struct _chMigrationDstArgs {
 
 virCHMonitor *virCHDomainGetMonitor(virDomainObj *vm);
 
+void
+virCHDomainMigrationDstFreeArgs(virCHDomainObjPrivate *priv);
+
 typedef struct _virCHDomainVcpuPrivate virCHDomainVcpuPrivate;
 struct _virCHDomainVcpuPrivate {
     virObject parent;

@@ -3564,32 +3564,6 @@ virCHMigrationCallback(int timer, void *opaque)
     }
 }
 
-/**
- * Releases the incoming migration state that chDomainMigratePrepare3()
- * allocated in priv->args. The receive thread must not use it anymore.
- */
-static void
-chMigrationDstFreeArgs(virCHDomainObjPrivate *priv)
-{
-    chMigrationDstArgs *args = priv->args;
-
-    if (virPortAllocatorRelease(args->port) < 0) {
-        DBG("Could not release migration port");
-    } else {
-        DBG("Released migration port %d", args->port);
-    }
-
-    virMutexDestroy(&args->mutex);
-
-    if (virCondDestroy(&args->cond) < 0) {
-        DBG("Failed to destroy migration condition variable");
-    }
-
-    VIR_FREE(args->tcp_serial_url);
-    virJSONValueFree(args->cells);
-    VIR_FREE(priv->args);
-}
-
 static void
 chDomainMigrateFinish3LocalFailure(char* dname, virCHDriver *driver)
 {
@@ -3615,7 +3589,7 @@ chDomainMigrateFinish3LocalFailure(char* dname, virCHDriver *driver)
         VIR_WARN("Unable to terminate cloud-hypervisor");
     }
 
-    chMigrationDstFreeArgs(priv);
+    virCHDomainMigrationDstFreeArgs(priv);
 
     virDomainObjRemoveTransientDef(vm);
 
@@ -4737,7 +4711,7 @@ chDomainMigrateFinish3(virConnectPtr dconn,
     }
 
  cleanup:
-    chMigrationDstFreeArgs(priv);
+    virCHDomainMigrationDstFreeArgs(priv);
     virDomainObjEndAsyncJob(vm);
     virDomainObjEndAPI(&vm);
     return dom;

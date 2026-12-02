@@ -21,6 +21,7 @@
 #include <config.h>
 
 #include "ch_domain.h"
+#include "viralloc.h"
 #include "domain_driver.h"
 #include "domain_validate.h"
 #include "virchrdev.h"
@@ -82,6 +83,32 @@ virCHDomainObjPrivateAlloc(void *opaque)
     priv->driver = opaque;
 
     return priv;
+}
+
+/**
+ * Releases the incoming migration state that chDomainMigratePrepare3()
+ * allocated in priv->args. The receive thread must not use it anymore.
+ */
+void
+virCHDomainMigrationDstFreeArgs(virCHDomainObjPrivate *priv)
+{
+    chMigrationDstArgs *args = priv->args;
+
+    if (virPortAllocatorRelease(args->port) < 0) {
+        DBG("Could not release migration port");
+    } else {
+        DBG("Released migration port %d", args->port);
+    }
+
+    virMutexDestroy(&args->mutex);
+
+    if (virCondDestroy(&args->cond) < 0) {
+        DBG("Failed to destroy migration condition variable");
+    }
+
+    VIR_FREE(args->tcp_serial_url);
+    virJSONValueFree(args->cells);
+    VIR_FREE(priv->args);
 }
 
 static void
