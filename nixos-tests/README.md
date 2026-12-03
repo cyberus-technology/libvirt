@@ -73,6 +73,10 @@ test attributes are available. Each attribute can be run via
   - default test suite containing most of the tests
 - `live_migration`
   - live migration tests that usually take longer to run
+- `version_migration`
+  - cross-version live migration and managed-save restore tests, saving on
+    controllerVM with the previous libvirt and Cloud Hypervisor versions and
+    restoring on computeVM with the current versions
 - `prefault_keepalive`
   - migrates a VM to a Cloud Hypervisor build patched to delay receiver prefaulting
 - `prefault_keepalive_version_migration`
