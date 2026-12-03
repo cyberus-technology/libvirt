@@ -11,12 +11,14 @@ try:
     from ..test_helper.test_helper import (  # type: ignore
         JUnitTestRunner,
         LibvirtTestsBase,
+        assert_domain_domstate,
         check_disk_alias_recovery,
         check_live_migration_disk_alias,
         check_omitted_disk_alias_is_restored,
         hotplug,
         initialComputeVMSetup,
         initialControllerVMSetup,
+        ssh,
         wait_for_ssh,
     )
 except Exception:
@@ -24,12 +26,14 @@ except Exception:
         from test_helper import (
             JUnitTestRunner,
             LibvirtTestsBase,
+            assert_domain_domstate,
             check_disk_alias_recovery,
             check_live_migration_disk_alias,
             check_omitted_disk_alias_is_restored,
             hotplug,
             initialComputeVMSetup,
             initialControllerVMSetup,
+            ssh,
             wait_for_ssh,
         )
 
@@ -145,6 +149,48 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
             Tls.WITHOUT_TLS,
         )
 
+    def test_managedsave_restore_on_newer_version(self):
+        """Restore the previous version's managed save on the current versions."""
+        shared_save = "/nfs-root/version-managedsave"
+        self.addCleanup(controllerVM.succeed, f"rm -rf {shared_save}")
+
+        controllerVM.succeed("virsh define /etc/domain-chv.xml")
+        controllerVM.succeed("virsh start testvm")
+        wait_for_ssh(controllerVM)
+        boot_id = ssh(controllerVM, "cat /proc/sys/kernel/random/boot_id").strip()
+        # /run is tmpfs: a fresh boot cannot preserve this marker.
+        ssh(controllerVM, "echo restored > /run/version-managedsave-marker")
+
+        controllerVM.succeed("virsh managedsave testvm")
+        assert_domain_domstate(controllerVM, "shut off")
+        controllerVM.succeed(
+            "test -s /var/lib/libvirt/ch/save/testvm.save/libvirt-save.xml"
+        )
+
+        # Share the complete snapshot, including guest memory. The compute
+        # host's local disk is too small to hold the snapshot.
+        controllerVM.succeed(
+            f"cp -a --sparse=always /var/lib/libvirt/ch/save/testvm.save {shared_save}"
+        )
+        # The NFS server treats computeVM's root user as an unprivileged user,
+        # so allow that user to read the snapshot files and enter directories.
+        controllerVM.succeed(f"chmod -R a+rX {shared_save}")
+        controllerVM.succeed("virsh managedsave-remove testvm")
+
+        computeVM.succeed(
+            "virsh restore /var/lib/libvirt/storage-pools/nfs-share/version-managedsave"
+        )
+        assert_domain_domstate(computeVM, "running")
+        assert_domain_domstate(controllerVM, "shut off")
+        wait_for_ssh(computeVM)
+        self.assertEqual(
+            ssh(computeVM, "cat /proc/sys/kernel/random/boot_id").strip(), boot_id
+        )
+        self.assertEqual(
+            ssh(computeVM, "cat /run/version-managedsave-marker").strip(),
+            "restored",
+        )
+
     def test_migrate_multiple_connections_no_tls(self):
         """Migration with multiple connections and no TLS."""
         test_migration(
@@ -172,6 +218,7 @@ def suite():
         LibvirtTests.test_live_migration_repairs_corrupted_disk_aliases,
         LibvirtTests.test_live_migration_with_changed_disk_alias,
         LibvirtTests.test_live_migration_with_unchanged_disk_alias,
+        LibvirtTests.test_managedsave_restore_on_newer_version,
         LibvirtTests.test_migrate_multiple_connections_no_tls,
         LibvirtTests.test_migrate_multiple_connections_with_tls,
         LibvirtTests.test_migrate_single_connection_no_tls,
