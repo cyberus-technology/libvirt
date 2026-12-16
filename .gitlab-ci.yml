@@ -315,6 +315,9 @@ test:bm:cpu-profiles:
         ssh -F ~/.ssh/config ferona-turin "$scripts/run_chv_profile_prepare_images.sh ${CI_JOB_ID} tap17" 2>&1 | tee logs/ferona-turin.log
         ssh -F ~/.ssh/config "$host" "$scripts/run_chv_profile_prepare_chv.sh ${CI_JOB_ID} ${CI_PROJECT_NAME}"
         ssh -F ~/.ssh/config "$host" "nix shell nixpkgs#sshpass --command $scripts/run_chv_cpu_profiles.sh ${CI_JOB_ID} tap17" 2>&1 | tee "logs/$host.log"
+        # Both VMMs open the same multiqueue TAP during the handoff.
+        ssh -F ~/.ssh/config ferona-turin "$scripts/run_chv_profile_prepare_images.sh ${CI_JOB_ID} tap21 migration" 2>&1 | tee -a logs/ferona-turin.log
+        ssh -F ~/.ssh/config "$host" "nix shell nixpkgs#sshpass --command $scripts/run_chv_cpu_profiles.sh ${CI_JOB_ID} tap21 migration" 2>&1 | tee -a "logs/$host.log"
       '
 
 test:bm:linux:live-mig:

@@ -18,7 +18,8 @@ TAPDEV=$2
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="${SCRIPT_DIR}/.."
 NFS_ROOT="/exports/gitlab"
-WORK_DIR="${NFS_ROOT}/${CI_JOB_ID}"
+# Optionally prepare a fresh disk and cloud-init seed for another test in this job.
+WORK_DIR="${NFS_ROOT}/${CI_JOB_ID}${3:+/$3}"
 VM_MAC=$(get_vm_mac_address $TAPDEV)
 echo $VM_MAC > ${SCRIPT_DIR}/cloud-init/vm_mac
 
