@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Run directly on ferona-granite-rapids.
+# Run on ferona-granite-rapids, except for reject-boot on ferona-sapphire-rapids.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +21,7 @@ MIGRATION_SOCKET="${BASE_DIR}/migration.sock"
 
 net="tap=${TAPDEV},mac=${VM_MAC}"
 case "$TEST_CASE" in
-  boot) ;;
+  boot|reject-boot) ;;
   migration)
     NFS_ROOT+="/migration"
     # The source and destination need to attach to the same TAP concurrently.
@@ -102,14 +102,29 @@ migrate_guest() {
 }
 
 echo "Granite Rapids CPU profile test: $TEST_CASE on $TAPDEV ($VM_IP)"
-"$CHV" \
-  --net "$net" \
-  --firmware "${NFS_ROOT}/CLOUDHV.fd" \
-  --disk "path=${NFS_ROOT}/jammy-server-cloudimg-amd64.raw,image_type=raw,sparse=off" \
-    "path=${NFS_ROOT}/cloud-init.raw,image_type=raw,sparse=off" \
-  --memory size=2G --cpus boot=2,profile=granite-rapids \
-  --serial "file=${NFS_ROOT}/serial.log" --console off \
-  --api-socket "$SRC_SOCKET" &
+vm_args=(
+  --net "$net"
+  --firmware "${NFS_ROOT}/CLOUDHV.fd"
+  --disk "path=${NFS_ROOT}/jammy-server-cloudimg-amd64.raw,image_type=raw,sparse=off"
+    "path=${NFS_ROOT}/cloud-init.raw,image_type=raw,sparse=off"
+  --memory size=2G --cpus boot=2,profile=granite-rapids
+  --serial "file=${NFS_ROOT}/serial.log" --console off
+)
+
+if [[ "$TEST_CASE" == reject-boot ]]; then
+  # A running VM will time out. Only accept an explicit CPU profile rejection.
+  status=0
+  output=$(timeout -k 5s 30s "$CHV" "${vm_args[@]}" 2>&1) || status=$?
+  printf '%s\n' "$output"
+  if (( status != 1 )) || ! grep -Fq "The selected CPU profile cannot be utilized because" <<< "$output"; then
+    echo "Expected Sapphire Rapids to reject the Granite Rapids profile (exit status $status)" >&2
+    exit 1
+  fi
+  echo "Sapphire Rapids rejected the Granite Rapids profile at launch"
+  exit 0
+fi
+
+"$CHV" "${vm_args[@]}" --api-socket "$SRC_SOCKET" &
 src_pid=$!
 trap cleanup_vm EXIT
 

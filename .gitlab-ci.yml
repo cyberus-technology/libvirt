@@ -320,6 +320,23 @@ test:bm:cpu-profiles:
         ssh -F ~/.ssh/config "$host" "nix shell nixpkgs#sshpass --command $scripts/run_chv_cpu_profiles.sh ${CI_JOB_ID} tap21 migration" 2>&1 | tee -a "logs/$host.log"
       '
 
+test:bm:negative-tests:
+  extends:
+    - test:bm:cpu-profiles
+  resource_group: ferona-hardware-tap12
+  script:
+    - rm -rf logs && mkdir logs
+    - |
+      nix shell nixpkgs#openssh --command bash -c '
+        set -euo pipefail
+        scripts="./tmp-${CI_JOB_ID}/${CI_PROJECT_NAME}/local_tests"
+        ./local_tests/checkout_repo_remote.sh ferona-turin
+        ssh -F ~/.ssh/config ferona-turin "$scripts/run_chv_profile_prepare_images.sh ${CI_JOB_ID} tap12" 2>&1 | tee logs/ferona-turin.log
+        ./local_tests/checkout_repo_remote.sh ferona-sapphire-rapids
+        ssh -F ~/.ssh/config ferona-sapphire-rapids "$scripts/run_chv_profile_prepare_chv.sh ${CI_JOB_ID} ${CI_PROJECT_NAME}"
+        ssh -F ~/.ssh/config ferona-sapphire-rapids "$scripts/run_chv_cpu_profiles.sh ${CI_JOB_ID} tap12 reject-boot" 2>&1 | tee logs/ferona-sapphire-rapids.log
+      '
+
 test:bm:linux:live-mig:
   stage: test
   resource_group: ferona-hardware-tap15
