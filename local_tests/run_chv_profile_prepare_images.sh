@@ -20,8 +20,9 @@ BASE_DIR="${SCRIPT_DIR}/.."
 NFS_ROOT="/exports/gitlab"
 # Optionally prepare a fresh disk and cloud-init seed for another test in this job.
 WORK_DIR="${NFS_ROOT}/${CI_JOB_ID}${3:+/$3}"
-VM_MAC=$(get_vm_mac_address $TAPDEV)
-echo $VM_MAC > ${SCRIPT_DIR}/cloud-init/vm_mac
+VM_MAC=$(get_vm_mac_address "$TAPDEV")
+# Jammy's cloud-init compares the configured MAC with lowercase addresses from sysfs.
+printf '%s\n' "${VM_MAC,,}" > "${SCRIPT_DIR}/cloud-init/vm_mac"
 
 cd ${BASE_DIR}
 
