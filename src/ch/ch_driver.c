@@ -86,6 +86,7 @@ static int chDomainBlockJobRefresh(virDomainObj *vm,
 static const char *cpu_models[] = {
     "cascade-lake",
     "sapphire-rapids",
+    "granite-rapids",
 };
 
 /* Functions */
