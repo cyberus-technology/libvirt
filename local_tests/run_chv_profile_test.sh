@@ -17,6 +17,12 @@ CI_JOB_ID=$1
 CI_PROJECT_NAME=$2
 TAPDEV=$3
 
+case "${4:-}" in
+  "") CPU_PROFILE=sapphire-rapids ;;
+  --expect-cpu-rejection) CPU_PROFILE=granite-rapids ;;
+  *) echo "Unknown migration test option: $4" >&2; exit 1 ;;
+esac
+
 # please look into helper_functions.sh
 VM_IP=$(get_vm_ip_address $TAPDEV)
 VM_MAC=$(get_vm_mac_address $TAPDEV)
@@ -35,6 +41,43 @@ forward_signal_local() {
   collect_logs
 }
 
+check_cpu_rejection() {
+  local receiver_status=0 receiver_error
+  local ch_remote="/home/benchmark/tmp-${CI_JOB_ID}/${CI_PROJECT_NAME}/result/bin/ch-remote"
+  local socket="/tmp/chv.${CI_JOB_ID}.sock"
+  local receiver_log="/home/benchmark/tmp-${CI_JOB_ID}/${HOST2}.receive-migration.log"
+
+  wait "$receiver_pid" || receiver_status=$?
+  if (( receiver_status != 1 )); then
+    logging "Expected CPU rejection on ${HOST2}, but receive-migration exited with ${receiver_status}"
+    return 1
+  fi
+
+  # Only accept a CPU compatibility error from the receiving VMM.
+  receiver_error=$(ssh -F ~/.ssh/config "$HOST2" cat "$receiver_log") || return 1
+  printf '%s\n' "$receiver_error"
+  if ! grep -Fq \
+      -e "The selected CPU profile cannot be utilized because" \
+      -e "Error checking CPUID compatibility" <<< "$receiver_error"; then
+    logging "No CPU compatibility error reported by ${HOST2}"
+    return 1
+  fi
+
+  # ch-remote send-migration can exit successfully even when migration failed.
+  if ! ssh -F ~/.ssh/config "$HOST1" "$ch_remote" --api-socket "$socket" migration-progress \
+      | jq -e '.state.Failed.error_msg'; then
+    logging "Expected a failed migration on ${HOST1}"
+    return 1
+  fi
+  if ! ssh -F ~/.ssh/config "$HOST1" "$ch_remote" --api-socket "$socket" info \
+      | jq -e '.state == "Running" and .config.cpus.profile == "granite-rapids"'; then
+    logging "The Granite Rapids guest is no longer running on ${HOST1}"
+    return 1
+  fi
+  check_vm "$HOST1" "$VM_IP" "$NETWORK_TIMEOUT"
+  logging "Confirmed that ${HOST2} rejected the Granite Rapids profile and the source guest is reachable"
+}
+
 # Start real tests
 
 # run vm on host1
@@ -45,7 +88,7 @@ start_async ssh -F ~/.ssh/config ${HOST1} \
   --firmware ${NFS_ROOT}/CLOUDHV.fd \
   --disk path=${NFS_ROOT}/jammy-server-cloudimg-amd64.raw,image_type=raw,sparse=off \
     path=${NFS_ROOT}/cloud-init.raw,image_type=raw,sparse=off \
-  --memory size=2G --cpus boot=2,profile=sapphire-rapids \
+  --memory size=2G --cpus boot=2,profile=${CPU_PROFILE} \
   --serial file=/shared/ferona-turin/gitlab/${CI_JOB_ID}/serial.log \
   --console off \
   --no-shutdown \
@@ -94,6 +137,7 @@ start_async ssh -F ~/.ssh/config ${HOST2} \
   --api-socket \
   /tmp/chv.${CI_JOB_ID}.sock receive-migration receiver_url=tcp:0.0.0.0:${VMM_PORT} \
   > /home/benchmark/tmp-${CI_JOB_ID}/${HOST2}.receive-migration.log 2>&1"
+receiver_pid=$!
 
 wait_for_migration_receiver ${HOST2} ${VMM_PORT} ${NETWORK_TIMEOUT} || collect_logs_exit_error
 
@@ -107,13 +151,17 @@ start_sync ssh -F ~/.ssh/config ${HOST1} \
   --api-socket \
   /tmp/chv.${CI_JOB_ID}.sock send-migration destination_url=tcp:172.16.0.82:${VMM_PORT},connections=8,keep_alive=true" || collect_logs_exit_error
 
-logging "Run ch-remote info on host: ${HOST2}"
-start_sync ssh -F ~/.ssh/config ${HOST2} \
-  "/home/benchmark/tmp-${CI_JOB_ID}/${CI_PROJECT_NAME}/result/bin/ch-remote \
-  --api-socket \
-  /tmp/chv.${CI_JOB_ID}.sock info" || collect_logs_exit_error
+if [[ "$CPU_PROFILE" == granite-rapids ]]; then
+  check_cpu_rejection || collect_logs_exit_error
+else
+  logging "Run ch-remote info on host: ${HOST2}"
+  start_sync ssh -F ~/.ssh/config ${HOST2} \
+    "/home/benchmark/tmp-${CI_JOB_ID}/${CI_PROJECT_NAME}/result/bin/ch-remote \
+    --api-socket \
+    /tmp/chv.${CI_JOB_ID}.sock info" || collect_logs_exit_error
 
-logging "Migration complete from ${HOST1} to ${HOST2} - check vm on ${HOST2} now"
-check_vm ${HOST2} ${VM_IP} ${NETWORK_TIMEOUT}
+  logging "Migration complete from ${HOST1} to ${HOST2} - check vm on ${HOST2} now"
+  check_vm ${HOST2} ${VM_IP} ${NETWORK_TIMEOUT}
+fi
 collect_logs
 cleanup
