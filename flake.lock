@@ -10,11 +10,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797508565,
-        "narHash": "sha256-8v1t4aJ9Feg1fjrfSN0ZHBkKNsqYhe7Tbw4TIvEtH6A=",
+        "lastModified": 1797524444,
+        "narHash": "sha256-HZhSpZwjkhyvxXsPMZ+mZRR4oFU+cSLroV62ROotPEc=",
         "owner": "cyberus-technology",
         "repo": "cloud-hypervisor",
-        "rev": "9121aeb77c1e2c994b23e0f334c11f84884d10a0",
+        "rev": "35bb2fcb77828458c99ede6e8df4579a023b389e",
         "type": "github"
       },
       "original": {
