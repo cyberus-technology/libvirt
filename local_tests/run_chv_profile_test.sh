@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 
+# Boot Ubuntu on ferona-granite-rapids and attempt live migration to
+# ferona-sapphire-rapids.
+#
+# By default, use the Sapphire Rapids CPU profile, which both hosts support.
+# Expect migration to succeed and verify that the guest responds to ping
+# from the destination.
+#
+# With --expect-cpu-rejection, use the Granite Rapids CPU profile. Require a
+# CPU compatibility error on the destination and a failed migration on the
+# source so unrelated errors cannot make the test pass. Verify that the guest
+# is still running on the source and responds to ping.
+#
 # all cleanup tasks are done by generic script: bare_metal_chv_cleanup.sh
 #
 # DON'T use any pipes in a `start_async` remote command

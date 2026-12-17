@@ -1,6 +1,26 @@
 #!/usr/bin/env bash
 
-# Run on ferona-granite-rapids, except for reject-boot on ferona-sapphire-rapids.
+# Test the Granite Rapids CPU profile with Cloud Hypervisor on bare metal.
+# The third argument selects the test case.
+#
+# boot (default)
+#   Boot Ubuntu on ferona-granite-rapids. Check that the guest responds to
+#   ping and print /proc/cpuinfo over SSH. CI uses tap17 so this test can
+#   run alongside the migration tests.
+#
+# migration
+#   Boot a fresh Ubuntu guest on ferona-granite-rapids and migrate it live
+#   to a second Cloud Hypervisor instance on the same host. Both instances
+#   share a multiqueue TAP during the handoff.
+#   Once the source exits, ping the guest and read its boot ID over SSH.
+#   The ID must match the one recorded before migration to confirm that the
+#   guest resumed without rebooting.
+#
+# reject-boot
+#   Try the same boot configuration on ferona-sapphire-rapids. Cloud Hypervisor
+#   must exit with status 1 and report an incompatible CPU profile. The test
+#   fails if the VM keeps running or startup fails for another reason.
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
